@@ -42,6 +42,15 @@ export function planParts(durs, target = 300) {
 
 
 const BISM = "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ";
+// The API orders the shadda/damma marks differently from the constant above, so compare bare letters.
+const bare = (s) => s.replace(/[\u064B-\u065F\u0670\u0671\u06D6-\u06ED\u0640]/g, "");
+const BISM_BARE = bare(BISM);
+const BISM_WORDS = BISM.split(/\s+/).length;
+export function stripBismillah(t) {
+  if (!bare(t).startsWith(BISM_BARE)) return t;
+  const words = t.split(/\s+/);
+  return words.length > BISM_WORDS ? words.slice(BISM_WORDS).join(" ") : t;
+}
 const ar = (n) => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[d]);
 export async function ayahTexts(s, a, b) {
   try {
@@ -50,7 +59,7 @@ export async function ayahTexts(s, a, b) {
     const list = j?.data?.ayahs || [];
     return list.map((x) => {
       let t = (x.text || "").trim();
-      if (x.numberInSurah === 1 && s !== 1 && s !== 9 && t.startsWith(BISM)) t = t.slice(BISM.length).trim();
+      if (x.numberInSurah === 1 && s !== 1 && s !== 9) t = stripBismillah(t);
       return { n: x.numberInSurah, t };
     });
   } catch { return []; }
