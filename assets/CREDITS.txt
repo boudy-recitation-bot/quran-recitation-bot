@@ -1,4 +1,12 @@
-amb.mp3  - rain ambience, "Rain (1).ogg", Wikimedia Commons, public domain.
-           https://commons.wikimedia.org/wiki/File:Rain_(1).ogg
-           re-encoded to mono 44.1 kHz 64 kbps mp3, loudness normalised to about -30 LUFS.
+Ambient beds (one per clip category), all re-encoded to mono 44.1 kHz 64 kbps mp3 and
+loudness-normalised to about -29 LUFS so they mix at the same level:
+  amb_rain.mp3      - rain ambience, "Rain (1).ogg", Wikimedia Commons, public domain.
+                      https://commons.wikimedia.org/wiki/File:Rain_(1).ogg
+  amb_trees.mp3     - "Forest birds ambience", Mixkit sound effect #1210, Mixkit free licence.
+  amb_waves.mp3     - "Sea waves ambience", Mixkit sound effect #1189, Mixkit free licence.
+  amb_mountains.mp3 - "Wind blowing ambience", Mixkit sound effect #2658, Mixkit free licence.
+  amb_clouds.mp3    - "Wind in the top of the mountain", Mixkit sound effect #1267, Mixkit free licence.
+  amb_waterfall.mp3 - "Waterfall in the woods", Mixkit sound effect #2517, Mixkit free licence.
+  amb_sunset.mp3    - "Summer night in the forest", Mixkit sound effect #1227, Mixkit free licence.
+                      https://mixkit.co/free-sound-effects/ (free licence, no attribution required)
 fonts/NotoNaskhArabic-Bold.ttf - Noto Naskh Arabic, SIL Open Font License 1.1 (see OFL-NotoNaskhArabic.txt).
