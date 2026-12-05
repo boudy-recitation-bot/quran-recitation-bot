@@ -227,7 +227,7 @@ export async function makeVideo({ audioPath, outPath, avoidFirst, phrases = [], 
     if (fs.existsSync(ambPath)) {
       inputs.push("-stream_loop", "-1", "-i", ambPath);
       const ai = next++;
-      fc.push(`[${ai}:a]volume=0.13,atrim=0:${(D + 0.1).toFixed(2)}[amb]`);
+      fc.push(`[${ai}:a]volume=0.40,atrim=0:${(D + 0.1).toFixed(2)}[amb]`);
       fc.push(`[1:a][amb]amix=inputs=2:duration=first:normalize=0[aout]`);
       amap = "[aout]";
     }
@@ -450,7 +450,7 @@ async function renderTextPngs(dir, segs, W = 1920, H = 1080) {
 }
 
 export function reciterButton() {
-  return { inline_keyboard: [[{ text: "🎙️ تغيير القارئ", callback_data: "rc" }]] };
+  return { inline_keyboard: [[{ text: "🎙️ تغيير القارئ", callback_data: "rc" }, { text: "🌧️ صوت الخلفية", callback_data: "amb" }]] };
 }
 
 function chunkText(t, n = 3900) {
