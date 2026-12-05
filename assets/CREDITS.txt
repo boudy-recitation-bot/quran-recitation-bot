@@ -1,0 +1,4 @@
+amb.mp3  - rain ambience, "Rain (1).ogg", Wikimedia Commons, public domain.
+           https://commons.wikimedia.org/wiki/File:Rain_(1).ogg
+           re-encoded to mono 44.1 kHz 64 kbps mp3, loudness normalised to about -30 LUFS.
+fonts/NotoNaskhArabic-Bold.ttf - Noto Naskh Arabic, SIL Open Font License 1.1 (see OFL-NotoNaskhArabic.txt).
