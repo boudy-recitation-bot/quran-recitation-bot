@@ -18,7 +18,7 @@ import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
-SIZES = [104, 100, 96, 92, 88, 84, 80, 76, 72, 68, 64, 60]
+SIZES = [84, 80, 76, 72, 68, 64, 60, 56]
 MAX_W = 1700
 MAX_LINES = 2
 
@@ -56,7 +56,7 @@ def fit(draw, text, font_path, stroke, max_w=MAX_W, max_lines=MAX_LINES):
     return font, SIZES[-1], wrap(draw, text, font, stroke, max_w)
 
 
-def render_one(text, out, font_path, canvas, cy, stroke, fill, stroke_col, max_lines=MAX_LINES):
+def render_one(text, out, font_path, canvas, cy, stroke, fill, stroke_col, max_lines=MAX_LINES, bottom=None):
     cw, ch = canvas
     img = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
@@ -66,7 +66,10 @@ def render_one(text, out, font_path, canvas, cy, stroke, fill, stroke_col, max_l
         return 0, 0
     font, size, lines = fit(d, text, font_path, stroke, MAX_W, max_lines)
     line_h = int(size * 1.45)
-    top = ch * cy - (line_h * len(lines)) / 2.0
+    if bottom is not None:
+        top = ch - bottom - line_h * len(lines)      # anchor the block above the watermark
+    else:
+        top = ch * cy - (line_h * len(lines)) / 2.0
     for i, ln in enumerate(lines):
         y = top + i * line_h + line_h / 2.0
         d.text((cw / 2.0, y), ln, font=font, fill=fill, anchor="mm",
@@ -98,9 +101,10 @@ def main():
         fill = "#" + spec.get("fill", a.fill)
         scol = "#" + spec.get("stroke_col", a.stroke_col)
         cy = spec.get("cy", a.cy)
+        bottom = spec.get("bottom")
         n = 0
         for item in spec.get("items", []):
-            render_one(item["text"], item["out"], font, canvas, cy, stroke, fill, scol)
+            render_one(item["text"], item["out"], font, canvas, cy, stroke, fill, scol, MAX_LINES, bottom)
             n += 1
         print("rendered %d" % n)
         return 0
