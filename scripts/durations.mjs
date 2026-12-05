@@ -8,7 +8,7 @@ for (const key of Object.keys(RECITERS)) {
   SURAHS.forEach(([, n], si) => { for (let a = 1; a <= n; a++) jobs.push([si + 1, a]); });
   const res = new Array(jobs.length).fill(0);
   let next = 0;
-  await Promise.all(Array.from({ length: 24 }, async () => {
+  await Promise.all(Array.from({ length: 64 }, async () => {
     while (next < jobs.length) {
       const i = next++;
       for (let t = 0; t < 4 && !res[i]; t++) {
