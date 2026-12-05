@@ -178,7 +178,7 @@ export function planScenes(D, avoidFirst = "") {
 
 // Burned verse text: one transparent PNG per phrase, shown during that phrase's window.
 // 1920x1080, x264 CRF 20 with a bitrate ceiling that keeps a single video under 50 MB.
-export async function makeVideo({ audioPath, outPath, avoidFirst, phrases = [], amb = false }) {
+export async function makeVideo({ audioPath, outPath, avoidFirst, phrases = [], amb = false, W = 1920, H = 1080 }) {
   const D = await audioDuration(audioPath);
   if (!D) throw new Error("no audio duration");
   const scenes = planScenes(D, avoidFirst);
@@ -188,7 +188,7 @@ export async function makeVideo({ audioPath, outPath, avoidFirst, phrases = [], 
 
   const inputs = ["-f", "concat", "-safe", "0", "-i", list, "-i", audioPath, "-i", wm];
   let next = 3;
-  const fc = ["[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=24,setsar=1,format=yuv420p[b0]"];
+  const fc = [`[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=24,setsar=1,format=yuv420p[b0]`];
   let cur = "b0";
 
   const pngs = (phrases || []).filter((p) => p.png && fs.existsSync(p.png) && p.t1 > p.t0 + 0.15);
@@ -435,11 +435,11 @@ function spawn2(bin, args) {
 }
 
 // Render every phrase to a transparent 1920x1080 PNG (HarfBuzz shaping, bundled Noto Naskh).
-async function renderTextPngs(dir, segs) {
+async function renderTextPngs(dir, segs, W = 1920, H = 1080) {
   if (!segs.length) return [];
   const font = path.join(assetsDir(), "fonts", "NotoNaskhArabic-Bold.ttf");
   const spec = {
-    canvas: [1920, 1080], cy: 0.72, font, stroke: 4, fill: "000000", stroke_col: "ffffff",
+    canvas: [W, H], cy: 0.72, font, stroke: Math.max(3, Math.round(H / 270)), fill: "000000", stroke_col: "ffffff",
     items: [...segs.map((s, i) => ({ text: s.text, out: path.join(dir, `t${i}.png`) })), { text: "", out: path.join(dir, "blank.png") }],
   };
   const specPath = path.join(dir, "text.json");
@@ -508,11 +508,14 @@ export async function generateVideo({ token, chat, s, a, b, reciter, audioOnly, 
 
     console.log("audio ready", D);
     const out = path.join(dir, "out.mp4");
+    const tall = D <= 240;                      // 1080p only while a full-length video still fits the 50 MB cap
+    const W = tall ? 1920 : 1280, H = tall ? 1080 : 720;
+    console.log("resolution", W + "x" + H, "for", D.toFixed(0) + "s");
     const single = !!(part && a === b && partText);
     const segs0 = await planPhrases({ dir, audioPath: audio, texts: single ? [{ t: partText }] : texts, a, b, D, single });
-    const segs = await renderTextPngs(dir, segs0);
+    const segs = await renderTextPngs(dir, segs0, W, H);
     console.log("text windows", segs.length, "pngs");
-    const res = await makeVideo({ audioPath: audio, outPath: out, avoidFirst: lastBg, phrases: segs, amb: !!amb });
+    const res = await makeVideo({ audioPath: audio, outPath: out, avoidFirst: lastBg, phrases: segs, amb: !!amb, W, H });
     if (!res.ok) { console.log("makeVideo failed", res.err.slice(-800)); return say(res.size > MAX_OUT ? "الفيديو الناتج أكبر من 50 ميجا. جرب مدى أقصر." : "حصلت مشكلة وأنا بجهز الفيديو. جرب تاني."); }
     if (process.env.DRY_RUN) { fs.copyFileSync(out, "dry-out.mp4"); fs.writeFileSync("dry-caption.txt", verse ? `${verse}\n\n${head}` : head); console.log("dry run ok", res.size, res.duration, res.scenes.length, Math.round((res.size * 8) / res.duration / 1000) + "kbps", res.phrases + " windows"); return; }
     const full = verse ? `${verse}\n\n${head}` : head;
