@@ -1,0 +1,25 @@
+name: render
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "JSON job description from the Telegram worker"
+        required: true
+concurrency:
+  group: render
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: ffmpeg
+        run: ffmpeg -version | head -1 || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Render and send
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          JOB: ${{ inputs.job }}
+        run: node render/run.mjs

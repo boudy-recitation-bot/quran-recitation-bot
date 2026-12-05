@@ -1,0 +1,22 @@
+name: deploy-worker
+on:
+  push:
+    branches: [main]
+    paths: ["worker/**", "shared/**", ".github/workflows/deploy.yml"]
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Deploy Worker
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx --yes wrangler@4 deploy
+          printf '%s' "${{ secrets.GH_DISPATCH_TOKEN }}" | npx --yes wrangler@4 secret put GH_TOKEN
+          printf '%s' "${{ secrets.WEBHOOK_SECRET }}" | npx --yes wrangler@4 secret put WEBHOOK_SECRET

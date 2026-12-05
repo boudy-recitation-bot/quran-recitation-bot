@@ -1,0 +1,19 @@
+name: durations
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node scripts/durations.mjs
+      - run: |
+          git config user.name "durations-bot"
+          git config user.email "durations-bot@users.noreply.github.com"
+          git add shared/durations.json
+          git commit -m "Update ayah durations table" || echo "no change"
+          git push
