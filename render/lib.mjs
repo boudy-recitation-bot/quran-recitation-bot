@@ -219,7 +219,10 @@ export async function makeVideo({ audioPath, outPath, avoidFirst, phrases = [], 
       console.log("text layer failed", tr.err.slice(-400));
     }
   }
-  fc.push(`[${cur}][2:v]overlay=0:H-h-30:format=auto[v]`);
+  // The watermark keeps its proportion of the frame at every resolution.
+  const wmK = H / 1080;
+  fc.push(`[2:v]scale=trunc(iw*${wmK.toFixed(3)}):-2[wms]`);
+  fc.push(`[${cur}][wms]overlay=0:H-h-${Math.round(30 * wmK)}:format=auto[v]`);
 
   let amap = "1:a:0";
   if (amb) {
@@ -439,7 +442,7 @@ async function renderTextPngs(dir, segs, W = 1920, H = 1080) {
   if (!segs.length) return [];
   const font = path.join(assetsDir(), "fonts", "NotoNaskhArabic-Bold.ttf");
   const spec = {
-    canvas: [W, H], cy: 0.72, bottom: 146, font, stroke: Math.max(3, Math.round(H / 320)), fill: "000000", stroke_col: "ffffff",
+    canvas: [W, H], cy: 0.72, bottom: Math.round(146 * H / 1080), font, stroke: Math.max(2, Math.round(H / 360)), fill: "000000", stroke_col: "ffffff",
     items: [...segs.map((s, i) => ({ text: s.text, out: path.join(dir, `t${i}.png`) })), { text: "", out: path.join(dir, "blank.png") }],
   };
   const specPath = path.join(dir, "text.json");

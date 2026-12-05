@@ -9,7 +9,8 @@ Two modes:
 Each PNG is a full 1920x1080 transparent canvas with the text block centred
 horizontally and its middle at --cy of the height, so ffmpeg overlays it at 0:0.
 The font size is picked automatically: the largest size at which the ayah fits in
-two lines inside the safe width.
+two lines inside the safe width. Everything scales with the canvas height, so a
+1280x720 frame gets the same proportion of text as a 1920x1080 frame.
 """
 import argparse
 import json
@@ -18,9 +19,17 @@ import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
-SIZES = [84, 80, 76, 72, 68, 64, 60, 56]
-MAX_W = 1700
+# Font ladder at 1080p; scaled by canvas_height/1080 for other frame sizes.
+SIZES_1080 = [76, 72, 68, 64, 60, 56, 52, 48, 44]
+# Safe width as a fraction of the canvas width: leaves a margin on both sides so
+# no line ever touches the frame edge.
+MAX_W_FRAC = 0.78
 MAX_LINES = 2
+
+
+def sizes_for(h):
+    k = h / 1080.0
+    return [max(24, int(round(x * k))) for x in SIZES_1080]
 
 
 def measure(draw, text, font, stroke):
@@ -45,15 +54,15 @@ def wrap(draw, text, font, stroke, max_w):
     return lines
 
 
-def fit(draw, text, font_path, stroke, max_w=MAX_W, max_lines=MAX_LINES):
-    for size in SIZES:
+def fit(draw, text, font_path, stroke, max_w, sizes, max_lines=MAX_LINES):
+    for size in sizes:
         font = ImageFont.truetype(font_path, size, layout_engine=ImageFont.Layout.RAQM)
         lines = wrap(draw, text, font, stroke, max_w)
         widest = max(measure(draw, ln, font, stroke)[0] for ln in lines)
         if len(lines) <= max_lines and widest <= max_w:
             return font, size, lines
-    font = ImageFont.truetype(font_path, SIZES[-1], layout_engine=ImageFont.Layout.RAQM)
-    return font, SIZES[-1], wrap(draw, text, font, stroke, max_w)
+    font = ImageFont.truetype(font_path, sizes[-1], layout_engine=ImageFont.Layout.RAQM)
+    return font, sizes[-1], wrap(draw, text, font, stroke, max_w)
 
 
 def render_one(text, out, font_path, canvas, cy, stroke, fill, stroke_col, max_lines=MAX_LINES, bottom=None):
@@ -64,7 +73,7 @@ def render_one(text, out, font_path, canvas, cy, stroke, fill, stroke_col, max_l
     if not text:
         img.save(out)
         return 0, 0
-    font, size, lines = fit(d, text, font_path, stroke, MAX_W, max_lines)
+    font, size, lines = fit(d, text, font_path, stroke, int(cw * MAX_W_FRAC), sizes_for(ch), max_lines)
     line_h = int(size * 1.45)
     if bottom is not None:
         top = ch - bottom - line_h * len(lines)      # anchor the block above the watermark
