@@ -99,6 +99,7 @@ const CLIP_DIR = path.join(ROOT, "clips");
 
 const assetsDir = () => path.join(ROOT, "assets");
 
+const ar = (n) => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[d]);
 const kbps = (key) => +(RECITERS[key][1].match(/(\d+)kbps/)?.[1] || 128);
 
 
