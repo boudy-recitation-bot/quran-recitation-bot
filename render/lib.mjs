@@ -192,11 +192,32 @@ export async function makeVideo({ audioPath, outPath, avoidFirst, phrases = [], 
   let cur = "b0";
 
   const pngs = (phrases || []).filter((p) => p.png && fs.existsSync(p.png) && p.t1 > p.t0 + 0.15);
-  for (let i = 0; i < pngs.length; i++) {
-    inputs.push("-i", pngs[i].png);
-    const nxt = "v" + (i + 1);
-    fc.push(`[${cur}][${next}:v]overlay=0:0:enable='between(t,${pngs[i].t0.toFixed(2)},${pngs[i].t1.toFixed(2)})':eof_action=repeat[${nxt}]`);
-    cur = nxt; next++;
+  if (pngs.length) {
+    // One text track built from the phrase PNGs, then a single overlay. A chain of
+    // one-frame PNG inputs stops compositing after the first clip change, so the text
+    // layer is rendered to a real 24 fps file first.
+    const dir = path.dirname(pngs[0].png);
+    const blank = path.join(dir, "blank.png");
+    const tl = path.join(dir, "text.txt");
+    const lines = [];
+    let t = 0;
+    for (const p of pngs) {
+      if (p.t0 > t + 0.02) { lines.push(`file '${blank}'`, `duration ${(p.t0 - t).toFixed(3)}`); t = p.t0; }
+      lines.push(`file '${p.png}'`, `duration ${Math.max(0.05, p.t1 - p.t0).toFixed(3)}`);
+      t = p.t1;
+    }
+    if (D > t + 0.02) lines.push(`file '${blank}'`, `duration ${(D - t).toFixed(3)}`);
+    lines.push(`file '${blank}'`);
+    fs.writeFileSync(tl, lines.join("\n"));
+    const tmov = path.join(dir, "text.mov");
+    const tr = await run(["-y", "-hide_banner", "-f", "concat", "-safe", "0", "-i", tl, "-vf", "format=rgba,fps=24", "-an", "-c:v", "qtrle", tmov]);
+    if (tr.code === 0 && fs.existsSync(tmov)) {
+      inputs.push("-i", tmov);
+      fc.push(`[${cur}][${next}:v]overlay=0:0:format=auto[vt]`);
+      cur = "vt"; next++;
+    } else {
+      console.log("text layer failed", tr.err.slice(-400));
+    }
   }
   fc.push(`[${cur}][2:v]overlay=0:H-h-30:format=auto[v]`);
 
@@ -419,7 +440,7 @@ async function renderTextPngs(dir, segs) {
   const font = path.join(assetsDir(), "fonts", "NotoNaskhArabic-Bold.ttf");
   const spec = {
     canvas: [1920, 1080], cy: 0.72, font, stroke: 4, fill: "000000", stroke_col: "ffffff",
-    items: segs.map((s, i) => ({ text: s.text, out: path.join(dir, `t${i}.png`) })),
+    items: [...segs.map((s, i) => ({ text: s.text, out: path.join(dir, `t${i}.png`) })), { text: "", out: path.join(dir, "blank.png") }],
   };
   const specPath = path.join(dir, "text.json");
   fs.writeFileSync(specPath, JSON.stringify(spec));
