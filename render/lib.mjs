@@ -137,46 +137,93 @@ function shuffle(arr) {
   return x;
 }
 
-// Scenes: different clips in order, each plays from its start for its own length; the last one is trimmed so the total equals the audio length.
+// Scenes: clips grouped by category, taken in rotation so no two neighbours share a
+// category and the categories spread across the whole video. Each clip plays from its
+// start for its own length; the last one is trimmed so the total equals the audio length.
+const CAT_GROUP = { storm: "rain" };   // storm counts as rain so they never sit side by side
+const catOf = (c) => CAT_GROUP[c.cat] || c.cat;
+
 export function planScenes(D, avoidFirst = "") {
-  const scenes = [];
-  let total = 0, order = [];
-  while (total < D - 0.01) {
-    if (!order.length) {
-      order = shuffle(CLIPS);
-      const prev = scenes.length ? scenes[scenes.length - 1].file : avoidFirst;
-      if (order[0].file === prev && order.length > 1) order.push(order.shift());
+  const groups = new Map();
+  for (const c of CLIPS) {
+    const g = catOf(c);
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(c);
+  }
+  for (const [g, v] of groups) groups.set(g, shuffle(v));
+  const keys = [...groups.keys()];
+  const firstCat = avoidFirst ? catOf(CLIPS.find((c) => c.file === avoidFirst) || {}) : "";
+  let last = firstCat, bag = [];
+  const nextCat = () => {
+    if (!bag.length) {
+      bag = shuffle(keys);
+      if (bag[0] === last && bag.length > 1) bag.push(bag.shift());
     }
-    const c = order.shift();
+    last = bag.shift();
+    return last;
+  };
+  const scenes = [];
+  let total = 0;
+  while (total < D - 0.01) {
+    const g = nextCat();
+    if (!groups.get(g).length) groups.set(g, shuffle(CLIPS.filter((c) => catOf(c) === g)));
+    const c = groups.get(g).shift();
     const rem = D - total;
-    let dur = Math.min(c.dur, rem);
-    if (rem - dur < 2 && rem <= c.dur) dur = rem;   // no tiny last scene
-    scenes.push({ file: c.file, dur, trimmed: dur < c.dur - 0.01 });
+    const dur = Math.min(c.dur, rem);
+    scenes.push({ file: c.file, dur, trimmed: dur < c.dur - 0.01, cat: g });
     total += dur;
   }
   return scenes;
 }
 
-export async function makeVideo({ audioPath, outPath, avoidFirst }) {
+// Burned verse text: one transparent PNG per phrase, shown during that phrase's window.
+// 1920x1080, x264 CRF 20 with a bitrate ceiling that keeps a single video under 50 MB.
+export async function makeVideo({ audioPath, outPath, avoidFirst, phrases = [], amb = false }) {
   const D = await audioDuration(audioPath);
   if (!D) throw new Error("no audio duration");
   const scenes = planScenes(D, avoidFirst);
   const list = outPath + ".txt";
   fs.writeFileSync(list, scenes.map((x) => `file '${path.join(CLIP_DIR, x.file)}'` + (x.trimmed ? `\noutpoint ${x.dur.toFixed(3)}` : "")).join("\n"));
   const wm = path.join(assetsDir(), "wm.png");
-  const fc = "[0:v][2:v]overlay=0:H-h-30:format=auto[v]";
-  const enc = (maxrate) => ["-map", "[v]", "-map", "1:a:0", "-t", (D + 0.05).toFixed(3), "-shortest", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-maxrate", maxrate, "-bufsize", String(2 * parseInt(maxrate)) + "k", "-r", "24", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", outPath];
-  const base = ["-y", "-hide_banner", "-f", "concat", "-safe", "0", "-i", list, "-i", audioPath, "-i", wm, "-filter_complex", fc];
-  const kb = Math.max(300, Math.min(1100, Math.floor((40e6 * 8) / D / 1000 - 150)));
+
+  const inputs = ["-f", "concat", "-safe", "0", "-i", list, "-i", audioPath, "-i", wm];
+  let next = 3;
+  const fc = ["[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=24,setsar=1,format=yuv420p[b0]"];
+  let cur = "b0";
+
+  const pngs = (phrases || []).filter((p) => p.png && fs.existsSync(p.png) && p.t1 > p.t0 + 0.15);
+  for (let i = 0; i < pngs.length; i++) {
+    inputs.push("-i", pngs[i].png);
+    const nxt = "v" + (i + 1);
+    fc.push(`[${cur}][${next}:v]overlay=0:0:enable='between(t,${pngs[i].t0.toFixed(2)},${pngs[i].t1.toFixed(2)})':eof_action=repeat[${nxt}]`);
+    cur = nxt; next++;
+  }
+  fc.push(`[${cur}][2:v]overlay=0:H-h-30:format=auto[v]`);
+
+  let amap = "1:a:0";
+  if (amb) {
+    const ambPath = path.join(assetsDir(), "amb.mp3");
+    if (fs.existsSync(ambPath)) {
+      inputs.push("-stream_loop", "-1", "-i", ambPath);
+      const ai = next++;
+      fc.push(`[${ai}:a]volume=0.13,atrim=0:${(D + 0.1).toFixed(2)}[amb]`);
+      fc.push(`[1:a][amb]amix=inputs=2:duration=first:normalize=0[aout]`);
+      amap = "[aout]";
+    }
+  }
+
+  const enc = (maxrate) => ["-map", "[v]", "-map", amap, "-t", (D + 0.05).toFixed(3), "-shortest", "-c:v", "libx264", "-preset", (process.env.X264_PRESET || "fast"), "-crf", "20", "-maxrate", maxrate, "-bufsize", String(2 * parseInt(maxrate)) + "k", "-r", "24", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", outPath];
+  const base = ["-y", "-hide_banner", ...inputs, "-filter_complex", fc.join(";")];
+  const kb = Math.max(260, Math.min(6000, Math.floor((44e6 * 8) / D / 1000 - 150)));
   let r = await run([...base, ...enc(kb + "k")]);
   let size = fs.existsSync(outPath) ? fs.statSync(outPath).size : 0;
   if (r.code === 0 && size > MAX_OUT) { r = await run([...base, ...enc(Math.floor(kb * 0.6) + "k")]); size = fs.existsSync(outPath) ? fs.statSync(outPath).size : 0; }
-  return { ok: r.code === 0 && size > 1000 && size <= MAX_OUT, size, duration: D, scenes, err: r.err };
+  return { ok: r.code === 0 && size > 1000 && size <= MAX_OUT, size, duration: D, scenes, phrases: pngs.length, err: r.err };
 }
 
 
 // ---------- Cut one part of an ayah: align the text's waqf (pause) signs with the real pauses in the recitation ----------
-async function pauses(dir, audioPath) {
+export async function pauses(dir, audioPath) {
   const raw = path.join(dir, "env.raw");
   const r = await run(["-y", "-v", "error", "-i", audioPath, "-ac", "1", "-ar", "8000", "-f", "s16le", raw]);
   if (r.code !== 0) return null;
@@ -234,6 +281,153 @@ export async function cutPart(dir, audioPath, split, k) {
   return { ok: true, path: out, from, to, cutAt, D, pauses: pz.map((x) => x.m.toFixed(1)) };
 }
 
+// ---------- Verse text on screen: split at waqf signs, time each phrase from the real pauses ----------
+const WAQF = new Set(["ۚ", "ۖ", "ۗ", "ۘ", "ۛ", "ۙ", "ۜ"]);
+const letters = (w) => (w.match(/[\u0621-\u064A\u0671]/g) || []).length;
+
+// Split an ayah into phrases at its waqf marks, merging anything too short to read.
+export function phrasesOf(text) {
+  const raw = String(text || "").split(/\s+/).filter(Boolean);
+  const words = [];
+  for (const t of raw) {
+    if ([...t].every((c) => WAQF.has(c))) { if (words.length) words[words.length - 1].waqf = true; continue; }
+    words.push({ w: t, len: letters(t) || 1, waqf: false });
+  }
+  const N = words.length;
+  if (!N) return [];
+  const total = words.reduce((x, y) => x + y.len, 0) || 1;
+  let c = 0;
+  const cum = words.map((w) => ((c += w.len), c / total));
+  const bounds = [];
+  for (let i = 1; i < N - 1; i++) if (words[i].waqf) bounds.push(i);
+  // build segments, then merge short ones into a neighbour
+  let segs = [];
+  let from = 0;
+  for (const b of bounds) { segs.push([from, b]); from = b + 1; }
+  segs.push([from, N - 1]);
+  const MINW = 3;
+  for (let guard = 0; guard < 20; guard++) {
+    const small = segs.findIndex((s) => s[1] - s[0] + 1 < MINW);
+    if (small < 0 || segs.length < 2) break;
+    if (small === 0) { segs[1] = [segs[0][0], segs[1][1]]; segs.splice(0, 1); }
+    else { segs[small - 1] = [segs[small - 1][0], segs[small][1]]; segs.splice(small, 1); }
+  }
+  while (segs.length > 5) {
+    let k = 0, best = 1e9;
+    for (let i = 0; i < segs.length - 1; i++) {
+      const w = segs[i][1] - segs[i][0] + segs[i + 1][1] - segs[i + 1][0];
+      if (w < best) { best = w; k = i; }
+    }
+    segs[k] = [segs[k][0], segs[k + 1][1]];
+    segs.splice(k + 1, 1);
+  }
+  return segs.map(([a1, b1]) => ({
+    text: words.slice(a1, b1 + 1).map((x) => x.w).join(" "),
+    f1: b1 === N - 1 ? 1 : cum[b1],
+  }));
+}
+
+// Match phrase ends to the real pauses in one ayah's audio. Returns one cut time per
+// boundary (null where the pause is not clear enough, so those phrases merge), or null.
+export async function alignPhrases(dir, audioPath, frs) {
+  const P = await pauses(dir, audioPath);
+  if (!P || !frs.length) return null;
+  const D = await audioDuration(audioPath);
+  const lead = P.list.find((x) => x.t0 < 0.3);
+  const trail = P.list.find((x) => x.t1 > P.D - 0.3);
+  const t0 = lead && lead.t1 < 3 ? lead.t1 : 0;
+  const t1 = trail && trail.t0 > P.D - 3 ? trail.t0 : P.D;
+  const speech = t1 - t0;
+  if (speech < 3) return null;
+  const pz = P.list
+    .filter((x) => x.t0 > t0 + 0.2 && x.t1 < t1 - 0.2 && x.dur >= 0.25 && x.depth >= 18)
+    .map((x) => ({ m: (x.t0 + x.t1) / 2, f: ((x.t0 + x.t1) / 2 - t0) / speech }));
+  if (!pz.length) return null;
+  const tol = 0.085;
+  const out = [];
+  let j = 0, last = 0;
+  for (const fr of frs) {
+    let best = -1, bd = 1e9;
+    for (let k = j; k < pz.length; k++) {
+      const d = Math.abs(pz[k].f - fr);
+      if (d < bd) { bd = d; best = k; }
+      if (pz[k].f > fr + 0.25) break;
+    }
+    if (best >= 0 && bd <= tol && pz[best].m - last >= 0.9) { out.push(pz[best].m); last = pz[best].m; j = best + 1; }
+    else out.push(null);
+  }
+  if (out.every((x) => x === null)) return null;
+  return { cuts: out, D };
+}
+
+// Build the on-screen text windows for the whole video. Falls back to the whole ayah
+// whenever the pause analysis is not confident, so the text never drifts.
+async function planPhrases({ dir, audioPath, texts, a, b, D, single }) {
+  const out = [];
+  const windows = async (t, audio, dur, off, tag) => {
+    const ph = phrasesOf(t);
+    if (ph.length > 1) {
+      const al = await alignPhrases(dir, audio, ph.slice(0, -1).map((p) => p.f1));
+      if (al) {
+        const res = [];
+        let prev = 0, buf = "";
+        ph.forEach((p, i) => {
+          buf = buf ? `${buf} ${p.text}` : p.text;
+          const cut = i === ph.length - 1 ? dur : al.cuts[i];
+          if (cut != null) { res.push({ text: buf, t0: off + prev, t1: off + cut }); buf = ""; prev = cut; }
+        });
+        if (buf) res.push({ text: buf, t0: off + prev, t1: off + dur });
+        if (res.length > 1) return { res, split: 1 };
+      }
+    }
+    return { res: t ? [{ text: t, t0: off, t1: off + dur }] : [], split: 0 };
+  };
+  if (single) {
+    const w = await windows(texts[0]?.t || "", audioPath, D, 0, "one");
+    return w.res;
+  }
+  const n = b - a + 1;
+  const durs = [];
+  for (let i = a; i <= b; i++) durs.push(await audioDuration(path.join(dir, `a${i}.mp3`)));
+  const sum = durs.reduce((x, y) => x + y, 0) || 1;
+  const k = D / sum;
+  let off = 0, split = 0;
+  for (let i = 0; i < n; i++) {
+    const dur = durs[i] * k;
+    const w = await windows(texts[i]?.t || "", path.join(dir, `a${a + i}.mp3`), dur, off, i);
+    out.push(...w.res);
+    split += w.split;
+    off += dur;
+  }
+  console.log("phrases", out.length, "ayat split", split, "of", n);
+  return out;
+}
+
+function spawn2(bin, args) {
+  return new Promise((resolve) => {
+    const p = spawn(bin, args);
+    let err = "";
+    p.stderr.on("data", (d) => { err += d; if (err.length > 8000) err = err.slice(-4000); });
+    p.on("close", (code) => resolve({ code, err }));
+    p.on("error", (e) => resolve({ code: -1, err: String(e) }));
+  });
+}
+
+// Render every phrase to a transparent 1920x1080 PNG (HarfBuzz shaping, bundled Noto Naskh).
+async function renderTextPngs(dir, segs) {
+  if (!segs.length) return [];
+  const font = path.join(assetsDir(), "fonts", "NotoNaskhArabic-Bold.ttf");
+  const spec = {
+    canvas: [1920, 1080], cy: 0.72, font, stroke: 4, fill: "000000", stroke_col: "ffffff",
+    items: segs.map((s, i) => ({ text: s.text, out: path.join(dir, `t${i}.png`) })),
+  };
+  const specPath = path.join(dir, "text.json");
+  fs.writeFileSync(specPath, JSON.stringify(spec));
+  const r = await spawn2(process.env.PYTHON_PATH || "python3", [path.join(ROOT, "render", "textimg.py"), "--spec", specPath]);
+  if (r.code !== 0) { console.log("text render failed", r.err.slice(-600)); return []; }
+  return segs.map((s, i) => ({ ...s, png: path.join(dir, `t${i}.png`) }));
+}
+
 export function reciterButton() {
   return { inline_keyboard: [[{ text: "🎙️ تغيير القارئ", callback_data: "rc" }]] };
 }
@@ -245,7 +439,7 @@ function chunkText(t, n = 3900) {
   return out;
 }
 
-export async function generateVideo({ token, chat, s, a, b, reciter, audioOnly, part, surah }) {
+export async function generateVideo({ token, chat, s, a, b, reciter, audioOnly, part, surah, amb }) {
   b = b || a;
   const say = (text, extra = {}) => tg(token, "sendMessage", { chat_id: chat, text, ...extra });
   const dir = fs.mkdtempSync("/tmp/gen-");
@@ -272,7 +466,7 @@ export async function generateVideo({ token, chat, s, a, b, reciter, audioOnly, 
     }
     const D = await audioDuration(audio);
     if (D > (surah ? SURAH_MAX + 40 : MAX_SECONDS + 30)) return say("التلاوة أطول من 5 دقايق. قسّم المدى لأجزاء أقصر.");
-    const texts = surah ? [] : await ayahTexts(s, a, b);
+    const texts = await ayahTexts(s, a, b);
     const lastBg = "";
     const surahLabel = surah ? (surah.n <= 1 ? `سورة ${SURAHS[s - 1][0]} كاملة` : `سورة ${SURAHS[s - 1][0]} - الجزء ${surah.k} (آيات ${a}-${b})`) : "";
     const head = `${surah ? surahLabel : rangeLabel(s, a, b) + partNote}\nالقارئ: ${RECITERS[reciter][0]}`;
@@ -291,11 +485,15 @@ export async function generateVideo({ token, chat, s, a, b, reciter, audioOnly, 
       return;
     }
 
-    console.log("audio ready", await audioDuration(audio));
+    console.log("audio ready", D);
     const out = path.join(dir, "out.mp4");
-    const res = await makeVideo({ audioPath: audio, outPath: out, avoidFirst: lastBg });
+    const single = !!(part && a === b && partText);
+    const segs0 = await planPhrases({ dir, audioPath: audio, texts: single ? [{ t: partText }] : texts, a, b, D, single });
+    const segs = await renderTextPngs(dir, segs0);
+    console.log("text windows", segs.length, "pngs");
+    const res = await makeVideo({ audioPath: audio, outPath: out, avoidFirst: lastBg, phrases: segs, amb: !!amb });
     if (!res.ok) { console.log("makeVideo failed", res.err.slice(-800)); return say(res.size > MAX_OUT ? "الفيديو الناتج أكبر من 50 ميجا. جرب مدى أقصر." : "حصلت مشكلة وأنا بجهز الفيديو. جرب تاني."); }
-    if (process.env.DRY_RUN) { fs.copyFileSync(out, "dry-out.mp4"); fs.writeFileSync("dry-caption.txt", verse ? `${verse}\n\n${head}` : head); console.log("dry run ok", res.size, res.duration, res.scenes.length); return; }
+    if (process.env.DRY_RUN) { fs.copyFileSync(out, "dry-out.mp4"); fs.writeFileSync("dry-caption.txt", verse ? `${verse}\n\n${head}` : head); console.log("dry run ok", res.size, res.duration, res.scenes.length, Math.round((res.size * 8) / res.duration / 1000) + "kbps", res.phrases + " windows"); return; }
     const full = verse ? `${verse}\n\n${head}` : head;
     const inCaption = full.length <= 1000;
     const form = new FormData();
