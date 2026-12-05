@@ -294,6 +294,7 @@ export async function generateVideo({ token, chat, s, a, b, reciter, audioOnly, 
     const out = path.join(dir, "out.mp4");
     const res = await makeVideo({ audioPath: audio, outPath: out, avoidFirst: lastBg });
     if (!res.ok) { console.log("makeVideo failed", res.err.slice(-800)); return say(res.size > MAX_OUT ? "الفيديو الناتج أكبر من 50 ميجا. جرب مدى أقصر." : "حصلت مشكلة وأنا بجهز الفيديو. جرب تاني."); }
+    if (process.env.DRY_RUN) { fs.copyFileSync(out, "dry-out.mp4"); fs.writeFileSync("dry-caption.txt", verse ? `${verse}\n\n${head}` : head); console.log("dry run ok", res.size, res.duration, res.scenes.length); return; }
     const full = verse ? `${verse}\n\n${head}` : head;
     const inCaption = full.length <= 1000;
     const form = new FormData();

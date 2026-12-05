@@ -23,3 +23,13 @@ jobs:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           JOB: ${{ inputs.job }}
         run: node render/run.mjs
+      - name: Keep dry-run output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dry-run
+          path: |
+            dry-out.mp4
+            dry-caption.txt
+          if-no-files-found: ignore
+          retention-days: 2
