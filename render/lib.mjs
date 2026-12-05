@@ -439,7 +439,7 @@ async function renderTextPngs(dir, segs, W = 1920, H = 1080) {
   if (!segs.length) return [];
   const font = path.join(assetsDir(), "fonts", "NotoNaskhArabic-Bold.ttf");
   const spec = {
-    canvas: [W, H], cy: 0.72, font, stroke: Math.max(3, Math.round(H / 270)), fill: "000000", stroke_col: "ffffff",
+    canvas: [W, H], cy: 0.72, bottom: 146, font, stroke: Math.max(3, Math.round(H / 320)), fill: "000000", stroke_col: "ffffff",
     items: [...segs.map((s, i) => ({ text: s.text, out: path.join(dir, `t${i}.png`) })), { text: "", out: path.join(dir, "blank.png") }],
   };
   const specPath = path.join(dir, "text.json");
