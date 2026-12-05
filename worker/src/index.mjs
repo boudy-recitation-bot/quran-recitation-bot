@@ -9,8 +9,6 @@ export class Prefs {
   async fetch(req) {
     const u = new URL(req.url);
     if (u.pathname === "/set") { await this.state.storage.put("reciter", u.searchParams.get("v")); return new Response("ok"); }
-    if (u.pathname === "/setamb") { await this.state.storage.put("amb", u.searchParams.get("v")); return new Response("ok"); }
-    if (u.pathname === "/getamb") return new Response((await this.state.storage.get("amb")) || "0");
     return new Response((await this.state.storage.get("reciter")) || "");
   }
 }
@@ -21,12 +19,6 @@ async function getReciter(env, chat) {
 }
 async function setReciter(env, chat, k) {
   try { const r = await stub(env, chat).fetch("https://prefs/set?v=" + encodeURIComponent(k)); return r.ok; } catch { return false; }
-}
-async function getAmb(env, chat) {
-  try { return (await (await stub(env, chat).fetch("https://prefs/getamb")).text()) === "1"; } catch { return false; }
-}
-async function setAmb(env, chat, on) {
-  try { const r = await stub(env, chat).fetch("https://prefs/setamb?v=" + (on ? "1" : "0")); return r.ok; } catch { return false; }
 }
 
 // ---- start a render job on GitHub Actions ----
@@ -102,7 +94,7 @@ const dur = (sec) => { sec = Math.round(sec); const m = Math.floor(sec / 60), r 
 async function requestSurah(env, chat, s, a, b, k, n, audioOnly = false) {
   const reciter = await getReciter(env, chat);
   try {
-    if (!(await dispatch(env, { kind: "gen", chat, s, a, b, reciter, audioOnly, amb: await getAmb(env, chat), surah: { k, n } }))) throw new Error("bg");
+    if (!(await dispatch(env, { kind: "gen", chat, s, a, b, reciter, audioOnly, surah: { k, n } }))) throw new Error("bg");
   } catch { return { method: "sendMessage", chat_id: chat, text: "ما قدرتش أبدأ التجهيز دلوقتي. جرب تاني بعد شوية." }; }
   const name = SURAHS[s - 1][0];
   const label = n <= 1 ? `سورة ${name} كاملة` : `سورة ${name} - الجزء ${k} (آيات ${a}-${b})`;
@@ -180,7 +172,7 @@ async function requestVideo(env, chat, s, a, b, { audioOnly = false, confirmed =
     }
   }
   try {
-    if (!(await dispatch(env, { kind: "gen", chat, s, a, b, reciter, audioOnly, amb: await getAmb(env, chat), part }))) throw new Error("bg");
+    if (!(await dispatch(env, { kind: "gen", chat, s, a, b, reciter, audioOnly, part }))) throw new Error("bg");
   } catch {
     if (a === b && !part) return audioReply(chat, reciter, s, a);
     return { method: "sendMessage", chat_id: chat, text: "ما قدرتش أبدأ التجهيز دلوقتي. جرب تاني بعد شوية." };
@@ -213,11 +205,6 @@ async function handle(req, env) {
       return json({ method: "sendMessage", chat_id: chat, text: saved ? `تم اختيار القارئ: ${RECITERS[k][0]} ✅ (هيتطبق على الفيديو الجاي)` : "ما قدرتش أحفظ الاختيار، هستخدم القارئ الافتراضي." });
     }
     if (data === "rc") return json({ method: "sendMessage", chat_id: chat, text: "اختار القارئ (هيتطبق على الفيديو الجاي):", reply_markup: reciterKeyboard() });
-    if (data === "amb") {
-      const on = !(await getAmb(env, chat));
-      const saved = await setAmb(env, chat, on);
-      return json({ method: "sendMessage", chat_id: chat, text: !saved ? "ما قدرتش أحفظ الاختيار، جرب تاني." : on ? "صوت الخلفية (مطر خفيف) اتشغل ✅ هيتطبق على الفيديو الجاي." : "صوت الخلفية اتقفل ✅ هيتطبق على الفيديو الجاي." });
-    }
     if (/^s:\d+$/.test(data)) { const s = +data.slice(2); if (s >= 1 && s <= 114) return json(await surahChoice(env, chat, s)); return ok(); }
     const mw = data.match(/^([wu]):(\d+):(\d+):(\d+):(\d+):(\d+)$/);
     if (mw) {

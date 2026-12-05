@@ -176,6 +176,44 @@ export function planScenes(D, avoidFirst = "") {
   return scenes;
 }
 
+// Ambient bed: one free-licence loop per clip category, laid out scene by scene with a
+// short crossfade at each boundary so the sound follows what is on screen.
+const AMB = {
+  rain: "amb_rain.mp3", trees: "amb_trees.mp3", waves: "amb_waves.mp3",
+  mountains: "amb_mountains.mp3", clouds: "amb_clouds.mp3",
+  waterfall: "amb_waterfall.mp3", sunset: "amb_sunset.mp3",
+};
+const AMB_FADE = 0.8;
+const AMB_VOLUME = 0.40;
+// Per-category trim, measured so every bed lands with its loudest peak about 8 dB
+// under the recitation's peaks and a similar average level.
+const AMB_GAIN = { rain: -0.8, trees: -1.9, waves: -6.4, mountains: -3.0, clouds: -2.3, waterfall: -0.2, sunset: -0.2 };
+
+export async function buildAmbientBed(dir, scenes, D) {
+  const have = scenes.map((s) => s.cat).filter((c) => AMB[c] && fs.existsSync(path.join(assetsDir(), AMB[c])));
+  if (!have.length) return null;
+  const inputs = [], fc = [], tags = [];
+  scenes.forEach((s, i) => {
+    const file = AMB[s.cat] ? path.join(assetsDir(), AMB[s.cat]) : path.join(assetsDir(), AMB[have[0]]);
+    inputs.push("-stream_loop", "-1", "-i", file);
+    const start = (i * 7) % 20;
+    const len = s.dur + AMB_FADE;
+    const g = AMB_GAIN[s.cat] ?? 0;
+    fc.push(`[${i}:a]atrim=start=${start}:duration=${len.toFixed(3)},asetpts=N/SR/TB,volume=${g}dB[a${i}]`);
+    tags.push(`a${i}`);
+  });
+  let cur = tags[0];
+  for (let i = 1; i < tags.length; i++) {
+    fc.push(`[${cur}][${tags[i]}]acrossfade=d=${AMB_FADE}:c1=qsin:c2=qsin[x${i}]`);
+    cur = `x${i}`;
+  }
+  fc.push(`[${cur}]atrim=0:${D.toFixed(3)},afade=t=out:st=${Math.max(0, D - 1.5).toFixed(3)}:d=1.5,volume=${AMB_VOLUME}[bed]`);
+  const bedPath = path.join(dir, "amb.m4a");
+  const r = await run(["-y", "-hide_banner", ...inputs, "-filter_complex", fc.join(";"), "-map", "[bed]", "-c:a", "aac", "-b:a", "96k", bedPath]);
+  if (r.code !== 0 || !fs.existsSync(bedPath)) { console.log("ambient bed failed", r.err.slice(-500)); return null; }
+  return bedPath;
+}
+
 // Burned verse text: one transparent PNG per phrase, shown during that phrase's window.
 // 1920x1080, x264 CRF 20 with a bitrate ceiling that keeps a single video under 50 MB.
 export async function makeVideo({ audioPath, outPath, avoidFirst, phrases = [], amb = false, W = 1920, H = 1080 }) {
@@ -225,15 +263,15 @@ export async function makeVideo({ audioPath, outPath, avoidFirst, phrases = [], 
   fc.push(`[${cur}][wms]overlay=0:H-h-${Math.round(30 * wmK)}:format=auto[v]`);
 
   let amap = "1:a:0";
-  if (amb) {
-    const ambPath = path.join(assetsDir(), "amb.mp3");
-    if (fs.existsSync(ambPath)) {
-      inputs.push("-stream_loop", "-1", "-i", ambPath);
-      const ai = next++;
-      fc.push(`[${ai}:a]volume=0.40,atrim=0:${(D + 0.1).toFixed(2)}[amb]`);
-      fc.push(`[1:a][amb]amix=inputs=2:duration=first:normalize=0[aout]`);
-      amap = "[aout]";
-    }
+  const bedPath = await buildAmbientBed(path.dirname(outPath), scenes, D);
+  if (bedPath) console.log("ambient bed", scenes.map((s) => `${s.cat}:${s.dur.toFixed(0)}`).join(" "));
+  if (bedPath) {
+    inputs.push("-i", bedPath);
+    const ai = next++;
+    fc.push(`[1:a][${ai}:a]amix=inputs=2:duration=first:normalize=0[aout]`);
+    amap = "[aout]";
+  } else {
+    console.log("no ambient bed");
   }
 
   const enc = (maxrate) => ["-map", "[v]", "-map", amap, "-t", (D + 0.05).toFixed(3), "-shortest", "-c:v", "libx264", "-preset", (process.env.X264_PRESET || "fast"), "-crf", "20", "-maxrate", maxrate, "-bufsize", String(2 * parseInt(maxrate)) + "k", "-r", "24", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", outPath];
@@ -453,7 +491,7 @@ async function renderTextPngs(dir, segs, W = 1920, H = 1080) {
 }
 
 export function reciterButton() {
-  return { inline_keyboard: [[{ text: "🎙️ تغيير القارئ", callback_data: "rc" }, { text: "🌧️ صوت الخلفية", callback_data: "amb" }]] };
+  return { inline_keyboard: [[{ text: "🎙️ تغيير القارئ", callback_data: "rc" }]] };
 }
 
 function chunkText(t, n = 3900) {
